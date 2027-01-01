@@ -1,0 +1,9 @@
+{
+  "name": "onedrive-to-nas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pull files and folders from one or more OneDrive accounts to a NAS",
+  "scripts": { "start": "node src/server.js", "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=22" }
+}

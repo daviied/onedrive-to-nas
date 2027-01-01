@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f6cbd">
+<title>OneDrive to NAS</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<form id="login" class="login" hidden>
+  <img src="icons/icon.svg" alt="" width="64" height="64">
+  <h1>OneDrive to NAS</h1>
+  <label>App password <input id="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Sign in</button>
+  <p class="error" role="alert"></p>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <img src="icons/icon.svg" alt="" width="28" height="28">
+    <h1>OneDrive to NAS</h1>
+    <span id="nas" class="muted"></span>
+    <button id="logout">Sign out</button>
+  </header>
+  <p id="nas-error" class="banner" role="alert" hidden></p>
+  <main>
+    <section id="accounts" aria-label="Accounts">
+      <div id="account-list"></div>
+      <button id="add">+ Add account</button>
+    </section>
+    <section id="files" aria-label="OneDrive files">
+      <div class="bar">
+        <nav id="crumbs" aria-label="Folder path"></nav>
+        <button id="refresh" title="Load this folder again" aria-label="Refresh">↻</button>
+        <button id="remove" class="danger">Remove account</button>
+      </div>
+      <label id="all-row" class="row head"><input type="checkbox" id="all"><span>Select all</span></label>
+      <div id="list"></div>
+      <div id="pull-bar" hidden>
+        <strong id="count"></strong>
+        <button id="dest" title="Change the NAS folder"></button>
+        <label>If the file is on the NAS
+          <select id="mode">
+            <option value="newer">Replace if OneDrive is newer</option>
+            <option value="skip">Keep the NAS file</option>
+            <option value="replace">Replace if different</option>
+          </select>
+        </label>
+        <button id="pull" class="primary">Pull to NAS</button>
+      </div>
+    </section>
+    <section id="transfers" aria-label="Pulls">
+      <div class="bar"><h2>Pulls</h2><button id="clear">Clear finished</button></div>
+      <div id="jobs"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="add-dialog">
+  <form method="dialog">
+    <h2>Add a OneDrive account</h2>
+    <ol>
+      <li><a id="ms-link" target="_blank" rel="noopener noreferrer" aria-disabled="true">Open the Microsoft sign-in page</a> and sign in. Microsoft shows the app name <b>rclone</b>.</li>
+      <li>Then the browser shows an error page (“cannot connect to localhost”). <b>This is correct.</b></li>
+      <li>Copy the full address of that page and paste it here:
+        <input id="callback" placeholder="http://localhost:53682/?code=…" autocomplete="off" spellcheck="false" aria-label="Address of the page"></li>
+      <li>Optional name: <input id="label" maxlength="60" placeholder="For example, Work laptop files" aria-label="Account name"></li>
+    </ol>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button id="finish" type="button" class="primary">Add account</button></div>
+  </form>
+</dialog>
+
+<dialog id="dest-dialog">
+  <form method="dialog">
+    <h2>NAS folder</h2>
+    <nav id="nas-crumbs" aria-label="NAS path"></nav>
+    <div id="nas-list"></div>
+    <div class="inline"><input id="new-name" placeholder="New folder name" aria-label="New folder name"><button id="mkdir" type="button">Create</button></div>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button value="cancel">Cancel</button><button id="choose" type="button" class="primary">Use this folder</button></div>
+  </form>
+</dialog>
+</body>
+</html>
