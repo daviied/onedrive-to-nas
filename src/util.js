@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -29,5 +28,3 @@ export function writeJson(file, data) {
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
-
-export const inDir = (root, rel) => path.join(root, cleanPath(rel));

@@ -22,6 +22,7 @@ jobs:
         run: |
           c=$(docker create "$(sed -n 's/^FROM \(rclone[^ ]*\).*/\1/p' Dockerfile)")
           sudo docker cp "$c:/usr/local/bin/rclone" /usr/local/bin/rclone
+      - run: sudo apt-get update && sudo apt-get install -y samba
       - run: npm test
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

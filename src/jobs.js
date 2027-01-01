@@ -18,9 +18,9 @@ export const isActive = j => j.state === 'queued' || j.state === 'running';
 
 /** One pull runs at a time for each account. Different accounts run in parallel. */
 export class Jobs {
-  constructor(configDir, nasDir) {
+  constructor(configDir, nas) {
     this.file = path.join(configDir, 'jobs.json');
-    this.nas = nasDir;
+    this.nas = nas;
     this.list = readJson(this.file, []);
     // Continue pulls that a restart stopped. Files that are complete are not downloaded again.
     for (const j of this.list) if (j.state === 'running') j.state = 'queued';
@@ -37,6 +37,7 @@ export class Jobs {
   add({ account, folder, items, dest, mode }) {
     if (!Array.isArray(items) || !items.length) throw new HttpError(400, 'Select a file or folder');
     if (!Object.hasOwn(MODES, mode)) throw new HttpError(400, 'Invalid mode');
+    this.nas.checkDest(cleanPath(dest));
     const job = {
       id: randomBytes(6).toString('hex'),
       account,
@@ -57,6 +58,7 @@ export class Jobs {
 
   retry(id) {
     const { account, folder, items, dest, mode } = this.get(id);
+    this.nas.checkDest(dest);
     if (isActive(this.get(id))) throw new HttpError(409, 'This pull is active');
     this.list = this.list.filter(j => j.id !== id);
     return this.add({ account, folder, items, dest, mode });
@@ -75,7 +77,8 @@ export class Jobs {
     this.save();
   }
 
-  hasActive(account) { return this.list.some(j => j.account === account && isActive(j)); }
+  /** Without an account, checks all accounts. */
+  hasActive(account) { return this.list.some(j => (!account || j.account === account) && isActive(j)); }
 
   pump() {
     const busy = new Set(this.list.filter(j => j.state === 'running').map(j => j.account));
@@ -99,7 +102,7 @@ export class Jobs {
 
   async #run(job) {
     const src = `${job.account}:${job.folder}`;
-    const dest = path.join(this.nas, job.dest);
+    const dest = this.nas.fs(job.dest);
     const group = `pull/${job.id}`;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pull-'));
     const errors = [];
@@ -115,7 +118,7 @@ export class Jobs {
       for (const { name } of job.items.filter(i => i.dir)) {
         steps.push({
           srcFs: job.folder ? `${src}/${name}` : `${src}${name}`,
-          dstFs: path.join(dest, name),
+          dstFs: this.nas.fs(path.posix.join(job.dest, name)),
           createEmptySrcDirs: true,
         });
       }
@@ -134,7 +137,7 @@ export class Jobs {
       // rclone does not report a selected file that is no longer in OneDrive.
       if (!job.cancelled) {
         for (const name of files) {
-          if (!await this.#onNas(path.posix.join(job.dest, name)) && !job.failed.some(f => f.name === name)) {
+          if (!await this.nas.has(path.posix.join(job.dest, name)) && !job.failed.some(f => f.name === name)) {
             job.failed.push({ name, error: 'Not downloaded. Is it still in OneDrive?' });
           }
         }
@@ -148,11 +151,6 @@ export class Jobs {
       return this.#finish(job, 'failed', errors[0] || 'Some files were not downloaded.');
     }
     this.#finish(job, 'done');
-  }
-
-  async #onNas(remote) {
-    const { item } = await rc('operations/stat', { fs: this.nas, remote });
-    return !!item;
   }
 
   /** Runs one rclone copy. Returns an error text, or nothing when it is successful. */

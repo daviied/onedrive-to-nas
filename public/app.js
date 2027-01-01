@@ -33,8 +33,13 @@ const time = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 /
 const join = (...p) => p.filter(Boolean).join('/');
 
 // --- Sign in and refresh ---
-function showLogin() {
+let setup = false;
+async function showLogin() {
   clearTimeout(timer);
+  setup = (await fetch('api/status').then(r => r.json()).catch(() => ({}))).setup;
+  $('#setup-note').hidden = !setup;
+  $('#login button').textContent = setup ? 'Set password' : 'Sign in';
+  $('#password').autocomplete = setup ? 'new-password' : 'current-password';
   $('#app').hidden = true;
   $('#login').hidden = false;
   $('#password').focus();
@@ -43,7 +48,7 @@ $('#login').onsubmit = async e => {
   e.preventDefault();
   const err = $('#login .error');
   err.textContent = '';
-  try { await api('login', { password: $('#password').value }); $('#password').value = ''; await refresh(); }
+  try { await api(setup ? 'setup' : 'login', { password: $('#password').value }); $('#password').value = ''; await refresh(); }
   catch (x) { err.textContent = x.message; }
 };
 $('#logout').onclick = async () => { await api('logout', {}); showLogin(); };
@@ -63,7 +68,8 @@ async function refresh() {
     renderAccounts();
     renderJobs();
     const { nas } = state;
-    $('#nas').textContent = nas.ok ? `NAS: ${size(nas.free)} free` : '';
+    $('#nas').textContent = !nas.ready ? 'Connect NAS' : nas.free ? `NAS: ${size(nas.free)} free` : 'NAS';
+    $('#nas').classList.toggle('primary', !nas.ready);
     $('#nas-error').hidden = nas.ok;
     $('#nas-error').textContent = nas.error || '';
   } catch {
@@ -183,6 +189,9 @@ function renderPullBar() {
 $('#mode').value = store.get('mode', 'newer');
 $('#mode').onchange = e => store.set('mode', e.target.value);
 $('#pull').onclick = async () => {
+  if (!state.nas.ready) return openNasSettings();
+  // Without a fixed share, the first folder of the path must be a share.
+  if (state.nas.smb && !state.nas.smb.share && store.get(`dest:${account}`) === undefined) return $('#dest').click();
   const items = entries.filter(f => selected.has(f.name)).map(({ name, dir }) => ({ name, dir }));
   $('#pull').disabled = true;
   try {
@@ -193,6 +202,32 @@ $('#pull').onclick = async () => {
     await refresh();
   } catch (e) { alert(e.message); } finally { $('#pull').disabled = false; }
 };
+
+// --- NAS connection ---
+const nasDialog = $('#nas-dialog'), nasForm = nasDialog.querySelector('form'), nasFields = nasForm.elements;
+function openNasSettings() {
+  const { smb } = state.nas;
+  nasForm.reset();
+  for (const k of ['share', 'user', 'domain']) nasFields[k].value = smb?.[k] || '';
+  nasFields.host.value = smb ? smb.host + (smb.port === 445 ? '' : `:${smb.port}`) : '';
+  nasFields.password.placeholder = smb ? 'No change' : '';
+  $('#nas-off').hidden = !smb;
+  nasForm.querySelector('.error').textContent = '';
+  nasDialog.showModal();
+}
+async function saveNas(path, body) {
+  const err = nasForm.querySelector('.error'), b = nasForm.querySelector('.primary');
+  err.textContent = '';
+  b.disabled = true;
+  b.textContent = 'Connecting…';
+  try { await api(path, body); nasDialog.close(); await refresh(); }
+  catch (e) { err.textContent = e.message; }
+  finally { b.disabled = false; b.textContent = 'Connect'; }
+}
+$('#nas').onclick = openNasSettings;
+$('#nas-cancel').onclick = () => nasDialog.close();
+$('#nas-off').onclick = () => saveNas('nas/disconnect', {});
+nasForm.onsubmit = e => { e.preventDefault(); saveNas('nas/connect', Object.fromEntries(new FormData(nasForm))); };
 
 // --- NAS folder ---
 const destDialog = $('#dest-dialog');
@@ -210,6 +245,7 @@ async function openNas(path) {
   } catch (e) { err.textContent = e.message; }
 }
 $('#dest').onclick = async () => {
+  if (!state.nas.ready) return openNasSettings();
   $('#new-name').value = '';
   destDialog.showModal();
   await openNas('');

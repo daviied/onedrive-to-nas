@@ -1,5 +1,5 @@
 # Paste into CasaOS: App Store -> Custom Install -> Import (docker compose).
-# Change each line that has "CHANGE" in the comment.
+# No changes are necessary. Set the password, NAS, and OneDrive accounts in the app.
 name: onedrive-to-nas
 services:
   onedrive-to-nas:
@@ -9,20 +9,8 @@ services:
     init: true
     ports:
       - "3020:3000"
-    environment:
-      APP_PASSWORD: ""            # CHANGE: password for this app (required)
     volumes:
       - /DATA/AppData/onedrive-to-nas:/config
-      - nas:/nas
-
-volumes:
-  nas:
-    driver: local
-    driver_opts:
-      type: cifs
-      device: "//192.168.1.20/share"   # CHANGE: //NAS-IP/share-name
-      # CHANGE: username and password of the NAS user. Do not use a comma in the password.
-      o: "username=nasuser,password=naspassword,vers=3.0,uid=1000,gid=1000,file_mode=0664,dir_mode=0775"
 
 x-casaos:
   architectures: [amd64, arm64]

@@ -15,6 +15,7 @@
 <form id="login" class="login" hidden>
   <img src="icons/icon.svg" alt="" width="64" height="64">
   <h1>OneDrive to NAS</h1>
+  <p id="setup-note" hidden>Set a password for this app. Use 8 characters or more.</p>
   <label>App password <input id="password" type="password" autocomplete="current-password" required></label>
   <button class="primary">Sign in</button>
   <p class="error" role="alert"></p>
@@ -24,7 +25,7 @@
   <header>
     <img src="icons/icon.svg" alt="" width="28" height="28">
     <h1>OneDrive to NAS</h1>
-    <span id="nas" class="muted"></span>
+    <button id="nas">NAS</button>
     <button id="logout">Sign out</button>
   </header>
   <p id="nas-error" class="banner" role="alert" hidden></p>
@@ -73,6 +74,19 @@
     </ol>
     <p class="error" role="alert"></p>
     <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button id="finish" type="button" class="primary">Add account</button></div>
+  </form>
+</dialog>
+
+<dialog id="nas-dialog">
+  <form>
+    <h2>NAS connection</h2>
+    <label>NAS address <input name="host" placeholder="192.168.1.20" required autocapitalize="off" spellcheck="false"></label>
+    <label>Share <input name="share" placeholder="Empty: show all shares" autocapitalize="off" spellcheck="false"></label>
+    <label>User name <input name="user" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+    <label>Domain <input name="domain" placeholder="WORKGROUP (usually not necessary)" autocapitalize="off" spellcheck="false"></label>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button id="nas-off" type="button" class="danger">Disconnect</button><button id="nas-cancel" type="button">Cancel</button><button class="primary">Connect</button></div>
   </form>
 </dialog>
 

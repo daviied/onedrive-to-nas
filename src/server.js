@@ -3,12 +3,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { Accounts } from './accounts.js';
 import { Jobs } from './jobs.js';
+import { Nas } from './nas.js';
 import { startRclone } from './rclone.js';
 import { Session } from './session.js';
-import { HttpError, cleanName, cleanPath, inDir } from './util.js';
+import { HttpError, cleanPath } from './util.js';
 
 const CONFIG = process.env.CONFIG_DIR || '/config';
-const NAS = process.env.NAS_DIR || '/nas';
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 
@@ -17,14 +17,19 @@ const session = new Session(CONFIG, process.env.APP_PASSWORD || '');
 const rclone = await startRclone(CONFIG);
 rclone.on('exit', () => { console.error('rclone stopped; restarting the container'); process.exit(1); });
 const accounts = new Accounts(CONFIG);
-const jobs = new Jobs(CONFIG, NAS);
+const nas = new Nas(CONFIG, process.env.NAS_DIR || '/nas');
+const jobs = new Jobs(CONFIG, nas);
 jobs.pump();
+
+const nasIdle = () => {
+  if (jobs.hasActive()) throw new HttpError(409, 'Cancel the active pulls first');
+};
 
 const routes = {
   'GET /api/state': async () => ({
     accounts: accounts.list.map(({ id, name, email }) => ({ id, name, email })),
     jobs: jobs.list,
-    nas: await nasStatus(),
+    nas: nas.status(),
   }),
   'POST /api/accounts/login': async () => ({ url: await accounts.startLogin() }),
   'POST /api/accounts/finish': b => accounts.finishLogin(b.url, b.label),
@@ -35,29 +40,15 @@ const routes = {
   },
   'GET /api/usage': (_, q) => accounts.usage(q.get('account')),
   'GET /api/browse': (_, q) => accounts.browse(q.get('account'), cleanPath(q.get('path') || '')),
-  'GET /api/nas': async (_, q) => {
-    const entries = await fs.promises.readdir(inDir(NAS, q.get('path') || ''), { withFileTypes: true });
-    return entries.filter(e => e.isDirectory()).map(e => e.name)
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  },
-  'POST /api/nas/mkdir': async b => {
-    await fs.promises.mkdir(path.join(inDir(NAS, b.path), cleanName(b.name)));
-  },
+  'GET /api/nas': (_, q) => nas.folders(q.get('path') || ''),
+  'POST /api/nas/mkdir': b => nas.mkdir(b.path, b.name),
+  'POST /api/nas/connect': async b => { nasIdle(); await nas.connect(b); },
+  'POST /api/nas/disconnect': async () => { nasIdle(); await nas.disconnect(); },
   'POST /api/jobs': b => { accounts.get(b.account); return jobs.add(b); },
   'POST /api/jobs/cancel': b => jobs.cancel(b.id),
   'POST /api/jobs/retry': b => { accounts.get(jobs.get(b.id).account); return jobs.retry(b.id); },
   'POST /api/jobs/clear': () => jobs.clear(),
 };
-
-async function nasStatus() {
-  try {
-    await fs.promises.access(NAS, fs.constants.W_OK);
-    const s = await fs.promises.statfs(NAS);
-    return { ok: true, free: s.bavail * s.bsize, total: s.blocks * s.bsize };
-  } catch (e) {
-    return { ok: false, error: `The app cannot write to the NAS folder (${e.code}).` };
-  }
-}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -70,7 +61,9 @@ const server = http.createServer(async (req, res) => {
     if (!url.pathname.startsWith('/api/')) return serveStatic(req, url.pathname, res);
     // JSON only: together with the SameSite cookie, this blocks requests from other websites.
     const body = req.method === 'POST' ? await readBody(req) : null;
-    if (url.pathname === '/api/login' && body) {
+    if (url.pathname === '/api/status') return send(200, { setup: session.needsSetup });
+    if (url.pathname === '/api/setup' && body) session.setup(body.password);
+    if (['/api/login', '/api/setup'].includes(url.pathname) && body) {
       return send(200, null, { 'Set-Cookie': session.cookie(req, session.login(body.password)) });
     }
     if (!session.valid(req)) throw new HttpError(401, 'Sign in first');
@@ -79,9 +72,8 @@ const server = http.createServer(async (req, res) => {
     if (!route) throw new HttpError(404, 'Not found');
     send(200, await route(body, url.searchParams));
   } catch (e) {
-    const known = { ENOENT: [404, 'Folder not found'], EEXIST: [409, 'This folder exists already'], EACCES: [403, 'The NAS refused access'] }[e.code];
-    if (!(e instanceof HttpError) && !known) console.error(e);
-    if (!res.headersSent) send(e.status || known?.[0] || 500, { error: known?.[1] || e.message });
+    if (!(e instanceof HttpError)) console.error(e);
+    if (!res.headersSent) send(e.status || 500, { error: e.message });
   }
 });
 

@@ -1,12 +1,13 @@
 // End-to-end test: real server and real rclone, with a fake Microsoft server.
 // Transfers use local folders in the place of OneDrive.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { parseHost } from '../src/nas.js';
 import { cleanName, cleanPath } from '../src/util.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'odnas-'));
@@ -36,7 +37,7 @@ const pull = async (account, folder, items, dest, mode = 'newer') => {
 };
 const start = async () => {
   child = spawn('node', ['src/server.js'], { stdio: 'inherit', env: {
-    ...process.env, NO_PROXY: '*', CONFIG_DIR: dir('config'), NAS_DIR: dir('nas'), PORT, APP_PASSWORD: 'secret', JOB_POLL_MS: 50,
+    ...process.env, NO_PROXY: '*', CONFIG_DIR: dir('config'), NAS_DIR: dir('nas'), PORT, JOB_POLL_MS: 50,
     PUID: process.getuid(), PGID: process.getgid(), RCLONE_RC_PORT: 5599, GRAPH_URL: `http://127.0.0.1:${MS}`,
     RCLONE_ONEDRIVE_AUTH_URL: `http://127.0.0.1:${MS}/authorize`, RCLONE_ONEDRIVE_TOKEN_URL: `http://127.0.0.1:${MS}/token`,
   } });
@@ -76,9 +77,15 @@ test('paths cannot leave the root', () => {
 
 test('the API needs the password', async () => {
   assert.equal((await api('state')).status, 401);
+  assert.equal((await api('status')).data.setup, true);
+  assert.equal((await api('login', { password: '' })).status, 409);
+  assert.equal((await api('setup', { password: 'short' })).status, 400);
+  assert.equal((await api('setup', { password: 'secret-pw' })).status, 200);
+  assert.equal((await api('setup', { password: 'other-password' })).status, 409);
+  assert.equal((await api('status')).data.setup, false);
   assert.equal((await api('login', { password: 'bad' })).status, 401);
-  assert.equal((await api('login', { password: 'secret' }, { 'Content-Type': 'text/plain' })).status, 415);
-  const r = await api('login', { password: 'secret' });
+  assert.equal((await api('login', { password: 'secret-pw' }, { 'Content-Type': 'text/plain' })).status, 415);
+  const r = await api('login', { password: 'secret-pw' });
   assert.equal(r.status, 200);
   cookie = r.headers.get('set-cookie').split(';')[0];
   assert.equal((await api('state')).status, 200);
@@ -164,4 +171,72 @@ test('a stopped pull continues after a restart', async () => {
   await start();
   assert.equal((await waitJob('resume')).state, 'done');
   assert.ok(fs.existsSync(dir('nas/r/two.txt')));
+});
+
+test('NAS addresses', () => {
+  assert.deepEqual(parseHost('192.168.1.20', ''), { host: '192.168.1.20', port: 445, share: '' });
+  assert.deepEqual(parseHost('\\\\nas\\media', ''), { host: 'nas', port: 445, share: 'media' });
+  assert.deepEqual(parseHost('smb://nas:1445/media', 'docs'), { host: 'nas', port: 1445, share: 'docs' });
+  for (const h of ['', 'a b', 'nas:x', 'u@nas']) assert.throws(() => parseHost(h));
+});
+
+const noSmb = spawnSync('smbd', ['--version']).error ? 'smbd is not installed' : false;
+test('connect and pull to an SMB share', { skip: noSmb }, async t => {
+  const user = os.userInfo().username, smb = dir('smb'), conf = dir('smb/smb.conf');
+  for (const d of ['share', 'state']) fs.mkdirSync(path.join(smb, d), { recursive: true });
+  const st = path.join(smb, 'state');
+  fs.writeFileSync(conf, `[global]
+server role = standalone server
+smb ports = 4455
+bind interfaces only = yes
+interfaces = 127.0.0.1
+private dir = ${st}
+passdb backend = tdbsam:${st}/passdb.tdb
+${['lock directory', 'state directory', 'cache directory', 'pid directory', 'ncalrpc dir'].map(k => `${k} = ${st}`).join('\n')}
+log file = ${st}/log
+disable spoolss = yes
+[share]
+path = ${smb}/share
+read only = no
+`);
+  execFileSync('smbpasswd', ['-c', conf, '-s', '-a', user], { input: 'nas,pw=1\nnas,pw=1\n' });
+  const smbd = spawn('smbd', ['--foreground', '--no-process-group', '-s', conf], { stdio: 'ignore', detached: true });
+  // smbd stops its full process group, so it must have its own group.
+  t.after(() => new Promise(r => { smbd.on('exit', r); process.kill(-smbd.pid); }));
+  const login = { host: '127.0.0.1:4455', user, password: 'nas,pw=1' };
+  let r;
+  for (let i = 0; i < 50; i++) {
+    r = await api('nas/connect', { ...login, share: 'share' });
+    if (r.status === 200) break;
+    await new Promise(x => setTimeout(x, 100));
+  }
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.doesNotMatch(fs.readFileSync(dir('config/rclone.conf'), 'utf8') + fs.readFileSync(dir('config/nas.json')), /nas,pw=1/);
+  const bad = await api('nas/connect', { ...login, password: 'wrong' });
+  assert.match(bad.data.error, /user name or password/);
+  assert.match((await api('nas/connect', { ...login, share: 'nope' })).data.error, /no share/);
+  assert.match((await api('nas/connect', { ...login, host: '127.0.0.1:4456' })).data.error, /Cannot connect/);
+
+  assert.equal((await api('nas/mkdir', { path: '', name: 'Backup' })).status, 200);
+  assert.deepEqual((await api('nas?path=')).data, ['Backup']);
+  const j = await pull('od-one', '', [{ name: 'Docs', dir: true }, { name: '# file {1}.txt' }], 'Backup');
+  assert.equal(j.state, 'done', JSON.stringify(j));
+  const copy = path.join(smb, 'share/Backup/# file {1}.txt');
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'hash');
+  assert.equal(fs.readdirSync(path.join(smb, 'share/Backup/Docs/Sub')).length, 2);
+  const again = await pull('od-one', '', [{ name: '# file {1}.txt' }], 'Backup', 'replace');
+  assert.equal(again.stats.bytes, 0);
+  fs.writeFileSync(copy, 'my newer edit');
+  fs.utimesSync(copy, new Date(), new Date(Date.now() + 60_000));
+  await pull('od-one', '', [{ name: '# file {1}.txt' }], 'Backup');
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'my newer edit');
+
+  // No password: keep the saved one. No share: show all shares.
+  assert.equal((await api('nas/connect', { host: login.host, user })).status, 200);
+  assert.ok((await api('nas?path=')).data.includes('share'));
+  assert.equal((await api('jobs', { account: 'od-one', folder: '', items: [{ name: 'other.txt' }], dest: '', mode: 'newer' })).status, 400);
+  assert.equal((await pull('od-one', '', [{ name: 'other.txt' }], 'share/new')).state, 'done');
+  assert.ok(fs.existsSync(path.join(smb, 'share/new/other.txt')));
+  assert.equal((await api('nas/disconnect', {})).status, 200);
+  assert.equal((await api('state')).data.nas.smb, null);
 });
