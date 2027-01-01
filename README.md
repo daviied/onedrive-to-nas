@@ -46,4 +46,4 @@ If a sign-in expires, add the same account again. The app updates it.
 
 ## Development
 
-`npm test` needs Node 22 and `rclone` in the PATH. The SMB test also needs `smbd` (samba); without it, the test is skipped.
+`npm test` needs Node 22 and `rclone` in the PATH. The SMB test also needs root and `smbd` (samba); without `smbd`, the test is skipped.
